@@ -35,8 +35,8 @@ DeepGEMM Ascend 代码轻量，并且在多种矩阵形状上能达到硬件极�
 
 ```bash
 # Submodule must be cloned
-git clone --recursive https://github.com/deepseek-ai/DeepGEMM-Ascend.git
-cd DeepGEMM-Ascend
+git clone --recursive https://github.com/jianzhnie/DeepGEMM-Ascend-A3.git
+cd DeepGEMM-Ascend-A3
 
 # Link some essential includes and build the C++ extension
 cat develop.sh
@@ -53,7 +53,7 @@ pip install . --no-build-isolation
 
 在 CANN 9.1 上使用 `DG_A3_ONLY=1` 构建。DAV-2201 使用 ACLNN BF16 GEMM，并支持
 BF16 Einsum、HC Prenorm、稠密 BF16 MQA 和基于 DeepEP A3 的分阶段 BF16 MegaMoE。
-支持范围、构建命令和实测结果见 [910C 适配与验证指南](docs/a3.md)。
+参见 [910C 构建与回归测试](docs/a3.md#构建与回归测试)和 [benchmark 复现命令](docs/a3.md#复现-97-项测试)。
 
 ## Interfaces
 
