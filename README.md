@@ -1,4 +1,6 @@
-# DeepGEMM Ascend
+# DeepGEMM Ascend · 910C（A3）适配版
+
+本仓库基于 DeepGEMM-Ascend，提供昇腾 910C（A3）适配、benchmark 和验证文档。[910C 适配与验证指南](docs/a3.md)
 
 DeepGEMM Ascend is a port of DeepGEMM to the HUAWEI Ascend platform. It is fully API-compatible with DeepGEMM and supports BF16, FP8, FP4 GEMM, MQA logits, and MegaMoE. On Ascend platforms, users can simply install the package and use the same APIs and development workflow as DeepGEMM on other supported platforms.
 
