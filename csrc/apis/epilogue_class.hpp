@@ -13,7 +13,10 @@ static void register_apis(pybind11::module_& m) {
     pybind11::class_<IdentityEpilogue, EpilogueClass, std::shared_ptr<IdentityEpilogue>>(submodule, "Identity")
         .def(pybind11::init<>());
     pybind11::class_<AlphaEpilogue, EpilogueClass, std::shared_ptr<AlphaEpilogue>>(submodule, "Alpha")
-        .def(pybind11::init<const float&>(), pybind11::arg("alpha"));
+        .def(pybind11::init<const float&>(), pybind11::arg("alpha"))
+        .def_property_readonly("value", [](const AlphaEpilogue& op) {
+            return op.make_epilogue_operator_args(0).alpha;
+        });
     pybind11::class_<FP8QuantizationEpilogue, EpilogueClass, std::shared_ptr<FP8QuantizationEpilogue>>(submodule, "FP8Quantization")
         .def(pybind11::init<const torch::Tensor&>(), pybind11::arg("sfd"));
     pybind11::class_<BF16StochasticRoundingEpilogue, EpilogueClass, std::shared_ptr<BF16StochasticRoundingEpilogue>>(submodule, "BF16StochasticRounding")

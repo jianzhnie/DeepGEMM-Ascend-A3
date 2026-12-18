@@ -47,6 +47,12 @@ cat develop.sh
 pip install . --no-build-isolation
 ```
 
+### Ascend 910C（A3）
+
+在 CANN 9.1 上使用 `DG_A3_ONLY=1` 构建。DAV-2201 使用 ACLNN BF16 GEMM，并支持
+BF16 Einsum、HC Prenorm、稠密 BF16 MQA 和基于 DeepEP A3 的分阶段 BF16 MegaMoE。
+支持范围、构建命令和实测结果见 [910C 适配与验证指南](docs/a3.md)。
+
 ## Interfaces
 
 ### Kernel Interface
@@ -103,18 +109,24 @@ Each `DG_JIT_*` variable falls back to the corresponding global `DJ_JIT_*` varia
 
 Measured on Ascend 950DT (CANN 9.20) using `bench_msprof` with cold L2. Shapes and cases follow the DeepGEMM test suite and cover inference and training workloads of the DeepSeek model series; see `tests/` for reproduction.
 
+Computation rates divide the benchmark's FLOP count by the profiled kernel duration. GEMM counts a multiply-add as two FLOPs. Bandwidth divides the benchmark's logical byte count by that duration. The published bandwidth reflects the workload's byte model. HBM and link traffic require separate measurements.
+
+The 950DT results use the 32-Cube-core configuration. Its per-chip Cube peaks are 432 TFLOPS for BF16, 865 for FP8/MXFP8, 1730 for MXFP4, and 216 for TF32. For reference, the 486 TFLOPS BF16 specification combines Cube and Vector throughput on this configuration. [Huawei architecture white paper, Table 3-1](https://public-download.obs.cn-east-2.myhuaweicloud.com/ascend/%E6%98%87%E8%85%BE950%20NPU%E6%9E%B6%E6%9E%84%E7%99%BD%E7%9A%AE%E4%B9%A6.pdf#page=14) · [Upstream benchmark configuration](https://github.com/deepseek-ai/DeepGEMM-Ascend/issues/1)
+
+The 910C guide uses 376 TFLOPS per logical device (one die) as its BF16 reference and measures synchronized end-to-end wall-clock medians. Its cross-device ratios divide those medians by the published 950DT kernel times. The ratios reflect the reported workloads and timing scopes. A hardware comparison requires matching the implementation, precision, effective work, and timing. [910C comparison methods](docs/a3.md#benchmark-metrics) · [97 measured cases](docs/a3.md#measured-results)
+
 ### Dense GEMM
 
-Dense GEMM reaches up to **99.8%** of the hardware limit across types:
+The published utilization divides the reported computation rate by the Cube peak for the operand precision. In the FP8×FP4 path, the Vector cores unpack the FP4 weights into FP8 for the Cube GEMM. This gives FP8×FP4 and FP8×FP8 the same 865 TFLOPS denominator. The BF16 row reports **99.8%** from the published rate of 431 TFLOPS and a 432 TFLOPS peak. [FP8×FP4 kernel](csrc/jit_kernels/fp8_dequant_gemm.hpp)
 
-| Type | M | N | K | Latency (us) | Computation (TFLOPS) | Hardware limit (TFLOPS) | Utilization (%) |
+| Type | M | N | K | Latency (us) | Computation (TFLOPS) | Cube peak (TFLOPS) | Utilization (%) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | FP4×FP4 | 4096 | 7168 | 16384 | 565.6 | 1701 | 1730 | 98.3 |
 | FP8×FP4 | 4096 | 7168 | 16384 | 1117.8 | 861 | 865 | 99.5 |
 | FP8×FP8 | 4096 | 7168 | 16384 | 1117.6 | 861 | 865 | 99.5 |
 | BF16×BF16 | 4096 | 7168 | 16384 | 2229.9 | 431 | 432 | 99.8 |
 
-FP8 GEMM for inference:
+FP8 GEMM for inference uses the same 865 TFLOPS Cube peak. The matching 910C shapes use BF16.
 
 | M | N | K | Latency (us) | Computation (TFLOPS) | Memory bandwidth (GB/s) |
 | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -135,7 +147,7 @@ FP8 GEMM for inference:
 
 ### M-Grouped GEMM
 
-Grouped GEMM for DeepSeek MoE experts (FP8×FP4, BF16 output). `#Groups` is the number of experts, and `M per group` the average tokens each receives.
+Grouped GEMM for DeepSeek MoE experts (FP8×FP4, BF16 output). The Cube executes FP8 GEMMs, so the utilization denominator is 865 TFLOPS. `#Groups` is the number of experts and `M per group` is the nominal token count per expert. The release counted FLOPs using the generated, alignment-padded total row count. The current benchmark uses the sum of valid rows across groups. The 910C measurements use equally sized BF16 groups, so matching the nominal shape alone can leave different FLOP counts. [Release GEMM benchmark](https://github.com/deepseek-ai/DeepGEMM-Ascend/blob/8491bbb4b8c02a094a2318965f50c70438a3e73c/tests/common.py#L177-L194) · [Current GEMM benchmark](tests/common.py)
 
 | #Groups | M per group | N | K | Latency (us) | Computation (TFLOPS) | Memory bandwidth (GB/s) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -150,20 +162,26 @@ Grouped GEMM for DeepSeek MoE experts (FP8×FP4, BF16 output). `#Groups` is the 
 
 ### MQA Logits
 
-MQA scoring for the DeepSeek Lightning Indexer. The kernel is FIX-pipe bound rather than compute bound, saturating the FIX pipe at 99% utilization.
+MQA scoring for the DeepSeek Lightning Indexer. Computation counts QK dot products over each query's valid key interval, using `2 × sum(valid keys per query) × heads × head dimension` FLOPs. The FP8 and FP4 rows use matching precisions for Q and K, with Cube peaks of 865 and 1730 TFLOPS respectively. The reported 99% FIX-pipe utilization is a separate profiler metric. [MQA benchmark](tests/test_attention.py)
 
-| Type | Format | #Q Tokens | #K Tokens | #Heads | Dim | Latency (us) | Computation (TFLOPS) | Memory bandwidth (GB/s) |
+| Type | Format | Query or batch label | KV length label | #Heads | Dim | Latency (us) | Computation (TFLOPS) | Memory bandwidth (GB/s) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | Prefill | FP8 | 4096 | 8192 | 32 | 128 | 302.6 | 681 | 283 |
 | Prefill | FP4 | 4096 | 8192 | 32 | 128 | 277.4 | 743 | 277 |
 | Decode | FP8 | 256 | 8192 | 32 | 128 | 150.9 | 565 | 2006 |
 | Decode | FP4 | 256 | 8192 | 32 | 128 | 124.2 | 708 | 1349 |
 
+**Decode provenance.** Both rows date to the first public release. The release's paged script uses 256 requests, a nominal KV length of 8192, and defaults to 3–7 query tokens per request. It reports the mean `paged_mqa_logits_impl` kernel time with L2 eviction between samples and times metadata construction separately. [First public README](https://github.com/deepseek-ai/DeepGEMM-Ascend/blob/8491bbb4b8c02a094a2318965f50c70438a3e73c/README.md#L140-L149) · [Release benchmark](https://github.com/deepseek-ai/DeepGEMM-Ascend/blob/8491bbb4b8c02a094a2318965f50c70438a3e73c/tests/test_attention.py#L379-L419) · [Default query counts](https://github.com/deepseek-ai/DeepGEMM-Ascend/blob/8491bbb4b8c02a094a2318965f50c70438a3e73c/tests/test_attention.py#L492-L495) · [Profiler defaults](https://github.com/deepseek-ai/DeepGEMM-Ascend/blob/8491bbb4b8c02a094a2318965f50c70438a3e73c/deep_gemm/testing/bench.py#L284-L357)
+
+The published Prefill rows imply about 25.16 million valid QK pairs each, versus 33.55 million in the full-range 910C Prefill. The published Decode rows imply 10.41 million pairs for FP8 and 10.73 million for FP4. A contiguous run with 256 query tokens and 8192 keys can count at most 2.10 million pairs. The Decode figures support reading the published label as a paged request count. The original run configuration remains unverified. [Decode history and 910C paged results](docs/a3.md#mqa-decode-provenance)
+
 ### MegaMoE
 
-Mega MoE fuses EP dispatch, two grouped GEMMs, SwiGLU, and combine. Benchmarked over EP8 with top-k=6 (each token routed to 6 experts) and one shared expert; all values are averaged across 8 ranks.
+MegaMoE fuses EP dispatch, two grouped GEMMs, SwiGLU, and combine. This test uses EP8, top-k 6 and one shared expert. Latency is the maximum of the eight per-rank profiler times. The table divides the mean work or logical bytes per rank by that same latency, so the reported TFLOPS/rank already include the division by eight. GEMM work for each rank uses its received routed tokens and counts `6 × hidden × intermediate × (received routed tokens + local tokens × shared experts)` FLOPs. The communication model counts remote FP8 pulls and BF16 pushes. [MegaMoE benchmark](tests/test_mega_moe.py)
 
-| #Experts | Hidden | Intermediate | Tokens | Latency (us) | Computation (TFLOPS) | Memory bandwidth (GB/s) | Communication bandwidth (GB/s) |
+Each rank uses one 950DT chip. The routed experts unpack FP4 weights into FP8 and the shared expert uses FP8 weights, so Cube peak utilization divides the published TFLOPS/rank by 865 TFLOPS/rank. The 910C guide computes mean BF16 work per rank from the eight-rank total and uses the median of the per-sample maximum wall-clock latency. The two paths have different precision, timing, and transport. [950DT fused kernel](deep_gemm/include/deep_gemm/mega_moe.hpp) · [910C per-rank calculation](docs/a3.md#ep8-metrics)
+
+| #Experts | Hidden | Intermediate | Tokens/rank | Latency (us) | Computation (TFLOPS/rank) | Memory bandwidth (GB/s/rank) | Communication bandwidth (GB/s/rank) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | 96 | 5120 | 2304 | 64 | 138.7 | 228.5 | 1850.0 | 37.5 |
 | 96 | 5120 | 2304 | 256 | 225.5 | 562.5 | 1257.4 | 91.6 |
@@ -176,7 +194,7 @@ Mega MoE fuses EP dispatch, two grouped GEMMs, SwiGLU, and combine. Benchmarked 
 
 ### HC Prenorm GEMM
 
-Prenorm GEMM for the DeepSeek mHC (Manifold-Constrained Hyper-Connections) module, which nearly saturates the HBM write bandwidth.
+Prenorm GEMM for the DeepSeek mHC (Manifold-Constrained Hyper-Connections) module. Computation counts `2 × M × N × K` GEMM FLOPs. The 950DT TileLang kernel uses HF32 mode, which maps to the 216 TFLOPS TF32 Cube peak. The 910C path converts BF16 activations to FP32 and uses FP32 matrix multiplication. Both timings include the row-wise sum of squares. [950DT kernel](deep_gemm/tilelang_ops/hc_prenorm.py) · [910C path](docs/a3.md#hc-prenorm-gemm)
 
 | M | N | K | Latency (us) | Computation (TFLOPS) | Memory bandwidth (GB/s) |
 | :---: | :---: | :---: | :---: | :---: | :---: |

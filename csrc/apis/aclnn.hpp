@@ -1,6 +1,7 @@
 #pragma once
 
 #include <pybind11/pybind11.h>
+#include <c10/core/DeviceGuard.h>
 #include <torch/torch.h>
 #include <acl/acl.h>
 #include <aclnn/acl_meta.h>
@@ -8,7 +9,9 @@
 #include <aclnnop/aclnn_matmul.h>
 #include <aclnnop/aclnn_batch_matmul.h>
 #include <aclnnop/aclnn_addmm.h>
+#ifndef DG_A3_ONLY
 #include <aclnnop/aclnn_gemm_syrk.h>
+#endif
 
 #include <deep_jit/backend/ascend/driver.hpp>
 #include <deep_jit/utils/exception.hpp>
@@ -214,6 +217,7 @@ static void aclnn_bf16_gemm(
     const torch::Tensor& d,
     const std::optional<torch::Tensor>& c
 ) {
+    const c10::DeviceGuard device_guard(d.device());
     auto a = get_transposed<kTransA>(a_, 0, 1);
     auto b = get_transposed<!kTransB>(b_, 0, 1);
     auto cd = c.value_or(d);
@@ -274,6 +278,9 @@ static void batched_syrk(const torch::Tensor& a, const torch::Tensor& d) {
     if (num_batches == 0 or gemm_early_return(m, m, k, d_3d, std::nullopt))
         return;
 
+#ifdef DG_A3_ONLY
+    d.copy_(torch::matmul(a, a.transpose(-1, -2)));
+#else
     auto make_nd_tensor = [](const torch::Tensor& tensor) {
         const int64_t storage_size = tensor.storage().nbytes() / tensor.element_size();
         return AclTensor(aclCreateTensor(
@@ -301,6 +308,7 @@ static void batched_syrk(const torch::Tensor& a, const torch::Tensor& d) {
     // to avoid incorrect results from expressions such as 0 * NaN.
     d.zero_();
     DJ_ACL_CHECK(aclnnGemmSyrk(ws_ptr, ws_size, executor, get_current_npu_stream()));
+#endif
 }
 
 static void batched_symm(const torch::Tensor& a, const torch::Tensor& b, const torch::Tensor& d) {
