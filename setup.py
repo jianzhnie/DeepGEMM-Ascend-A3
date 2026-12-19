@@ -14,6 +14,7 @@ from scripts.generate_pyi import generate_pyi_file
 
 DG_SKIP_BUILD = int(os.getenv('DG_SKIP_BUILD', '0')) == 1
 DG_USE_LOCAL_VERSION = int(os.getenv('DG_USE_LOCAL_VERSION', '1')) == 1
+DG_A3_ONLY = os.getenv('DG_A3_ONLY', '0') == '1'
 persistent_env_names = (
     'DG_JIT_CACHE_DIR',
     'DG_JIT_DEBUG',
@@ -51,6 +52,9 @@ build_include_dirs = [
     os.path.join(current_dir, 'third-party/magic_enum/include'),
 ]
 build_libraries = ['ascendcl', 'hccl_fwk', 'hccl', 'hcomm', 'torch_npu', 'opapi', 'dl']
+if DG_A3_ONLY:
+    cxx_flags.append('-DDG_A3_ONLY')
+    build_libraries = ['ascendcl', 'torch_npu', 'opapi', 'dl']
 build_library_dirs = [
     f'{ASCEND_HOME}/lib64',
     f'{TORCH_NPU_DIR}/lib',
@@ -146,7 +150,7 @@ if __name__ == '__main__':
         name='deep_gemm',
         version=get_package_version(),
         packages=find_packages('.'),
-        install_requires=['tilelang'],
+        install_requires=[] if DG_A3_ONLY else ['tilelang'],
         package_data={
             'deep_gemm': [
                 'include/**/*',

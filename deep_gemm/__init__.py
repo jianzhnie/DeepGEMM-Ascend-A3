@@ -109,6 +109,8 @@ def get_paged_sparse_mqa_logits_metadata(context_lens, block_table, indices, pag
     The caller must guarantee these data constraints; no device-value validation is
     performed. Violations can produce incorrect results or out-of-bounds accesses.
     """
+    if _a3.is_a3():
+        raise NotImplementedError('FP8/FP4 paged sparse MQA requires the native A5 backend')
     metadata = _C._get_paged_sparse_mqa_logits_metadata(
         context_lens, block_table, indices, page_kv, sparse_kv_block_indices, qk_dtype, sparse_block_kv)
     config = (sparse_kv_block_indices.shape[0], sparse_kv_block_indices.shape[1],
@@ -124,6 +126,8 @@ def fp8_fp4_paged_sparse_mqa_logits(q, kv_cache, weights, metadata,
     The first call caches KV; later calls reuse that snapshot with the current Q and
     weights. Regenerate metadata after changing KV contents, even if indices are unchanged.
     """
+    if _a3.is_a3():
+        raise NotImplementedError('FP8/FP4 paged sparse MQA requires the native A5 backend')
     state = getattr(metadata, '_paged_sparse_mqa_state', None)
     if state is None:
         raise TypeError('metadata must come from get_paged_sparse_mqa_logits_metadata')
@@ -144,6 +148,7 @@ from .mega import (
     transform_weights_for_mega_moe,
     fp8_fp4_mega_moe,
 )
+from .mega.a3 import bf16_mega_moe
 
 # Experimental kernels
 from ._C import experimental
@@ -161,7 +166,38 @@ from .locality_domain import (
     destroy_localizer,
 )
 
-# TileLang kernel implementations
-from .tilelang_ops import tf32_hc_prenorm_gemm
+from . import a3 as _a3
+from .a3 import bf16_mqa_logits
+
+bf16_gemm_nt = _a3.dispatch(bf16_gemm_nt, _a3.dense('nt'))
+bf16_gemm_nn = _a3.dispatch(bf16_gemm_nn, _a3.dense('nn'))
+bf16_gemm_tn = _a3.dispatch(bf16_gemm_tn, _a3.dense('tn'))
+bf16_gemm_tt = _a3.dispatch(bf16_gemm_tt, _a3.dense('tt'))
+m_grouped_bf16_gemm_nt_contiguous = _a3.dispatch(m_grouped_bf16_gemm_nt_contiguous, _a3.m_grouped('nt'))
+m_grouped_bf16_gemm_nn_contiguous = _a3.dispatch(m_grouped_bf16_gemm_nn_contiguous, _a3.m_grouped('nn'))
+k_grouped_bf16_gemm_tn_contiguous = _a3.dispatch(k_grouped_bf16_gemm_tn_contiguous, _a3.k_grouped)
+einsum = _a3.dispatch(einsum, _a3.einsum)
+
+for _name in (
+    'fp8_fp4_gemm_nt', 'fp8_fp4_gemm_nn', 'fp8_fp4_gemm_tn', 'fp8_fp4_gemm_tt',
+    'fp8_gemm_nt', 'fp8_gemm_nn', 'fp8_gemm_tn', 'fp8_gemm_tt', 'fp8_einsum',
+    'aclnn_fp8_fp4_gemm_nt', 'aclnn_fp8_fp4_gemm_nn', 'aclnn_fp8_fp4_gemm_tn', 'aclnn_fp8_fp4_gemm_tt',
+    'm_grouped_fp8_fp4_gemm_nt_contiguous', 'm_grouped_fp8_fp4_gemm_nn_contiguous',
+    'm_grouped_fp8_gemm_nt_contiguous', 'm_grouped_fp8_gemm_nn_contiguous',
+    'k_grouped_fp8_gemm_nt_contiguous', 'k_grouped_fp8_gemm_tn_contiguous',
+    'fp8_fp4_mqa_logits', 'fp8_fp4_paged_mqa_logits', 'fp8_fp4_sparse_mqa_logits',
+    'get_paged_mqa_logits_metadata', 'get_sparse_mqa_logits_metadata',
+    'transform_sf_into_required_layout', 'transform_k_grouped_sf_into_required_layout',
+    'mega_mhc', 'bf16_mega_gate',
+):
+    globals()[_name] = _a3.require_a5(globals()[_name], name=_name)
+
+
+def tf32_hc_prenorm_gemm(a, b, d, sqr_sum, num_splits=None):
+    """Compute FP32 hyperconnection prenorm products and square sums."""
+    if _a3.is_a3():
+        return _a3.hc_prenorm(a, b, d, sqr_sum, num_splits)
+    from .tilelang_ops import tf32_hc_prenorm_gemm as native
+    return native(a, b, d, sqr_sum, num_splits)
 
 _C.init(__version__, get_library_root_path())

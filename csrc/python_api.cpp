@@ -12,7 +12,9 @@
 #include "apis/layout.hpp"
 #include "apis/aclnn.hpp"
 #include "apis/mega_mhc.hpp"
+#ifndef DG_A3_ONLY
 #include "apis/mega_moe.hpp"
+#endif
 #include "apis/mega_gate.hpp"
 #include "apis/experimental.hpp"
 
@@ -41,7 +43,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     deep_gemm::layout::register_apis(m);
     deep_gemm::aclnn_api::register_apis(m);
     deep_gemm::mega_mhc::register_apis(m);
+#ifndef DG_A3_ONLY
     deep_gemm::mega_moe::register_apis(m);
+#endif
     deep_gemm::mega_gate::register_apis(m);
     deep_jit::register_python_api(m, deep_gemm::jit);
 

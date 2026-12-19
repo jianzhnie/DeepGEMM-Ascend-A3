@@ -3,7 +3,12 @@ import torch.distributed as dist
 
 from .. import _C
 
-BLOCK_N = _C._mega_moe_block_n
+BLOCK_N = getattr(_C, '_mega_moe_block_n', None)
+
+
+def _require_native_mega_moe():
+    if BLOCK_N is None or _C.get_npu_arch() == 2201:
+        raise NotImplementedError('FP8/FP4 MegaMoE requires the native A5 backend')
 
 
 class SymmBuffer:
@@ -29,6 +34,7 @@ class SymmBuffer:
                  mma_type: str = 'fp8xfp4',
                  activation: str = 'swiglu',
                  base: 'SymmBuffer | None' = None):
+        _require_native_mega_moe()
         assert mma_type == 'fp8xfp4', 'Ascend MegaMoE currently supports only fp8xfp4'
         assert activation == 'swiglu', 'Ascend MegaMoE currently supports only swiglu'
         self.group = group
@@ -136,6 +142,7 @@ def transform_weights_for_mega_moe(
     activation: str = 'swiglu'
 ) -> tuple[tuple[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]]:
     """Transform routed FP4 or shared FP8 (weight, scale) pairs"""
+    _require_native_mega_moe()
     assert activation == 'swiglu', f'Only `swiglu` activation is supported, got `{activation}`'
     assert isinstance(l1_weights, tuple) and isinstance(l2_weights, tuple), 'Ascend MegaMoE requires FP4/FP8 weight-scale pairs'
     assert len(l1_weights) == len(l2_weights) == 2
@@ -178,6 +185,7 @@ def fp8_fp4_mega_moe(y: torch.Tensor,
     If `low_latency` is specified, all ranks in the group must pass the same value;
     `low_latency=True` requires `y.size(0) <= 4096` with unique experts per token.
     """
+    _require_native_mega_moe()
     assert sym_buffer.buffer is not None and sym_buffer.handle is not None
     _C.fp8_fp4_mega_moe(
         y,
